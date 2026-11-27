@@ -95,6 +95,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       final vpn = Get.find<VpnController>();
       final settings = Get.find<AppSettingsController>();
+      // A plan answer that failed or went stale while backgrounded is re-checked
+      // now, so the dial is not left blocked on an old error.
+      unawaited(Get.find<WalletAuthController>().refreshEntitlementIfStale());
       unawaited(
         vpn.syncWithNative().then((_) {
           settings.pingDiagnosticsIfEnabled(vpn: vpn);

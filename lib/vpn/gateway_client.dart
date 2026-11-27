@@ -8,7 +8,7 @@ import 'gateway_http.dart';
 import 'vpn_models.dart';
 
 export 'gateway_config.dart'
-    show kDefaultGatewayUrl, kGatewayUrl, kTrialPeriodDays, resolveGatewayUrl;
+    show kDefaultGatewayUrl, kGatewayUrl, resolveGatewayUrl;
 
 /// Thin HTTP client for the Erebrus gateway discovery + provisioning APIs.
 class GatewayClient {

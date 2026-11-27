@@ -8,7 +8,10 @@ import '../auth/runtime_config.dart';
 /// or project-root `.env` (bundled on mobile).
 const kDefaultGatewayUrl = 'https://gateway.erebrus.io';
 
-const _kGatewayUrlDefine = String.fromEnvironment('GATEWAY_URL', defaultValue: '');
+const _kGatewayUrlDefine = String.fromEnvironment(
+  'GATEWAY_URL',
+  defaultValue: '',
+);
 
 /// Resolved gateway base URL (dart-define → bundled `.env` → production default).
 String resolveGatewayUrl() {
@@ -21,9 +24,6 @@ String resolveGatewayUrl() {
 
 /// Compile-time override when set; otherwise empty (use [resolveGatewayUrl]).
 const kGatewayUrl = _kGatewayUrlDefine;
-
-/// v2 trial length (`trial_period=168h` in gateway platform_settings).
-const kTrialPeriodDays = 7;
 
 /// Bounded label for gateway metrics / activity (`X-Erebrus-Client`).
 String gatewayClientHeader() {

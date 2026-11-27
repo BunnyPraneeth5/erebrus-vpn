@@ -6,7 +6,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../../platform/platform_capabilities.dart';
 import '../../auth/gateway_auth_client.dart';
 import '../../auth/wallet_auth_controller.dart';
-import '../../vpn/gateway_config.dart';
 import '../../settings/app_settings_controller.dart';
 import '../../settings/disguise_profile.dart';
 import '../../theme/app_theme.dart';
@@ -479,10 +478,7 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                   subtitle: Text(
                     profile.description,
-                    style: grotesk(
-                      size: 11.5,
-                      color: AppColors.textMuted,
-                    ),
+                    style: grotesk(size: 11.5, color: AppColors.textMuted),
                   ),
                   trailing: profile.alias == _disguise.alias
                       ? const Icon(
@@ -1063,8 +1059,6 @@ class _SubscriptionCard extends StatelessWidget {
     final ent = auth.entitlement.value;
     final entitled = ent.entitled;
     final busy = auth.isLoadingEntitlement.value;
-    final isTrial = ent.source == 'trial';
-    final days = ent.daysRemaining;
     final rawError = auth.entitlementError.value;
     final error = rawError != null && rawError.isNotEmpty ? rawError : null;
 
@@ -1077,22 +1071,13 @@ class _SubscriptionCard extends StatelessWidget {
     };
     final accent = entitled ? AppColors.accent : AppColors.textTertiary;
 
-    // Only a trial can be shown as a bar. A paid term's length is not part of
-    // the entitlement, and measuring one against the 7-day trial read "23 of 7
-    // days remaining" with the bar always full.
-    final trialProgress = isTrial && days != null
-        ? (days / kTrialPeriodDays).clamp(0.0, 1.0)
-        : null;
-
     final String detail;
     if (busy) {
       detail = 'Checking your plan…';
+    } else if (!entitled && error != null) {
+      detail = "Couldn't load your plan";
     } else if (!entitled) {
-      detail = 'VPN access comes with a workspace plan';
-    } else if (isTrial && days != null) {
-      detail = days == 0
-          ? 'Trial ends today'
-          : '$days of $kTrialPeriodDays trial days left';
+      detail = 'VPN access needs a workspace — check erebrus.io';
     } else if (ent.periodEnd != null) {
       detail = 'Active until ${_formatDayMonth(ent.periodEnd!)}';
     } else {
@@ -1150,18 +1135,6 @@ class _SubscriptionCard extends StatelessWidget {
               color: AppColors.textSecondary,
             ),
           ),
-          if (trialProgress != null) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: trialProgress,
-                minHeight: 6,
-                backgroundColor: Colors.white.withValues(alpha: 0.1),
-                valueColor: const AlwaysStoppedAnimation(AppColors.accent),
-              ),
-            ),
-          ],
           const SizedBox(height: 14),
           // Plans belong to a workspace, so that is where the card sends you —
           // rather than the dead "coming soon" button this used to show to
@@ -1189,6 +1162,11 @@ class _SubscriptionCard extends StatelessWidget {
                 weight: FontWeight.w400,
                 color: AppColors.danger,
               ),
+            ),
+            const SizedBox(height: 8),
+            _CardLink(
+              label: busy ? 'Retrying…' : 'Retry',
+              onTap: busy ? () {} : () => auth.refreshEntitlement(),
             ),
           ],
         ],

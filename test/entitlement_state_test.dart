@@ -9,23 +9,29 @@ void main() {
     });
     expect(ent.entitled, isFalse);
     expect(ent.status, 'none');
-    expect(ent.trialConsumed, isFalse);
     expect(ent.planLabel, 'Free');
   });
 
-  test('EntitlementState.fromJson parses expired trial', () {
+  test('EntitlementState.fromJson parses the default Personal workspace', () {
+    // What gateway.erebrus.io returns for a normal signed-in account.
     final ent = EntitlementState.fromJson({
-      'status': 'expired',
-      'entitled': false,
-      'source': 'trial',
-      'trial_consumed': true,
+      'entitled': true,
+      'status': 'active',
+      'source': 'org',
+      'plan_id': 'personal.basic',
+      'org_member': true,
+      'trial_retired': true,
+      'nft_gating': false,
+      'connection_limit_enforced': false,
+      'max_saved_configs': null,
     });
-    expect(ent.trialConsumed, isTrue);
-    expect(ent.entitled, isFalse);
-    expect(ent.status, 'expired');
+    expect(ent.entitled, isTrue);
+    expect(ent.source, 'org');
+    expect(ent.orgMember, isTrue);
+    expect(ent.periodEnd, isNull);
   });
 
-  test('EntitlementState.fromJson parses active trial', () {
+  test('EntitlementState.fromJson still parses a legacy trial row', () {
     final end = DateTime.utc(2026, 7, 5, 12);
     final ent = EntitlementState.fromJson({
       'status': 'active',

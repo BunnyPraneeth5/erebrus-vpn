@@ -14,6 +14,7 @@ import 'auth_session_store.dart';
 import 'auth_repository.dart';
 import 'deep_link_handler.dart';
 import 'desktop_web_auth.dart';
+import 'connect_gate.dart';
 import 'entitlement_state.dart';
 import 'gateway_auth_client.dart';
 import 'rank_summary.dart';
@@ -169,14 +170,56 @@ class WalletAuthController extends GetxController with WidgetsBindingObserver {
   bool get isAuthenticated => sessionActive.value;
   bool get isEntitled => entitlement.value.entitled || role.value == 'admin';
 
+  /// When the last subscription fetch succeeded; null until one has.
+  final entitlementFetchedAt = Rxn<DateTime>();
+
+  /// How old a successful fetch may be before connect/resume re-checks it.
+  static const entitlementMaxAge = Duration(minutes: 10);
+
+  bool get entitlementStale {
+    final at = entitlementFetchedAt.value;
+    return at == null || DateTime.now().difference(at) > entitlementMaxAge;
+  }
+
+  /// Why (or whether) the user may connect to [node] right now.
+  ConnectGateResult connectGate(VpnNode? node) {
+    final private = node?.isPrivateAccess == true;
+    var privateAccess = false;
+    if (private) {
+      privateAccess =
+          entitlement.value.orgMember ||
+          (Get.isRegistered<GatewayController>() &&
+              Get.find<GatewayController>().orgNodes.any(
+                (n) => n.id == node!.id,
+              ));
+    }
+    return evaluateConnectGate(
+      ConnectGateInput(
+        signedIn: isAuthenticated,
+        loading: isLoadingEntitlement.value,
+        loadedOnce: entitlementFetchedAt.value != null,
+        entitled: entitlement.value.entitled,
+        error: entitlementError.value,
+        isAdmin: role.value == 'admin',
+        nodeIsPrivate: private,
+        hasPrivateNodeAccess: privateAccess,
+      ),
+    );
+  }
+
   /// Whether the user may connect to the currently selected node.
-  bool canConnectVpn(VpnNode? node) {
-    if (isEntitled) return true;
-    if (node == null || !node.isPrivateAccess) return false;
-    if (entitlement.value.orgMember) return true;
-    if (!Get.isRegistered<GatewayController>()) return false;
-    final gw = Get.find<GatewayController>();
-    return gw.orgNodes.any((n) => n.id == node.id);
+  bool canConnectVpn(VpnNode? node) =>
+      connectGate(node) == ConnectGateResult.allowed;
+
+  /// Re-fetches the plan when the last answer is missing, failed or old, so an
+  /// expired session or a transient failure does not silently block connect.
+  /// A fetch already in flight is not duplicated.
+  Future<void> refreshEntitlementIfStale() async {
+    if (!isAuthenticated) return;
+    if (_entitlementInFlight != null) return _entitlementInFlight;
+    final failed = (entitlementError.value ?? '').isNotEmpty;
+    if (!failed && !entitlementStale) return;
+    await refreshEntitlement();
   }
 
   bool get usesReown => PlatformCapabilities.usesReown;
@@ -753,6 +796,7 @@ class WalletAuthController extends GetxController with WidgetsBindingObserver {
     entitlementError.value = null;
     profileError.value = null;
     entitlement.value = EntitlementState.none;
+    entitlementFetchedAt.value = null;
     profileEmail.value = '';
     profileEmailVerified.value = false;
     profileName.value = '';
@@ -1028,20 +1072,30 @@ class WalletAuthController extends GetxController with WidgetsBindingObserver {
     if (profile.role.isNotEmpty) role.value = profile.role;
   }
 
-  Future<void> refreshEntitlement() async {
+  Future<void>? _entitlementInFlight;
+
+  Future<void> refreshEntitlement() {
     final token = _token;
     if (token == null || token.isEmpty) {
       entitlement.value = EntitlementState.none;
-      return;
+      entitlementFetchedAt.value = null;
+      return Future.value();
     }
+    return _entitlementInFlight ??= _fetchEntitlement(token).whenComplete(() {
+      _entitlementInFlight = null;
+    });
+  }
+
+  Future<void> _fetchEntitlement(String token) async {
     isLoadingEntitlement.value = true;
     entitlementError.value = null;
     try {
       final ent = await _authClient.fetchSubscription(token);
       entitlement.value = ent;
+      entitlementFetchedAt.value = DateTime.now();
       debugPrint(
         '[Auth] entitlement entitled=${ent.entitled} status=${ent.status} '
-        'trialConsumed=${ent.trialConsumed} source=${ent.source}',
+        'source=${ent.source}',
       );
     } on AuthException catch (e) {
       entitlementError.value = e.message;

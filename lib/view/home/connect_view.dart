@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../auth/connect_gate.dart';
 import '../../auth/wallet_auth_controller.dart';
 import '../../settings/app_settings_controller.dart';
 import '../../theme/app_theme.dart';
@@ -88,10 +89,18 @@ class _ConnectViewState extends State<ConnectView> {
     super.dispose();
   }
 
-  void _onDialTap() {
+  bool _checkingPlan = false;
+
+  Future<void> _onDialTap() async {
     // Tapping the dial mid-connect aborts the attempt (Stealth can take a while).
     if (_c.stage.value == VpnStage.connecting) {
       _c.cancelConnect();
+      return;
+    }
+    // Disconnecting never needs a plan check.
+    if (_c.isConnected) {
+      _c.error.value = null;
+      _c.toggle();
       return;
     }
     final node = _c.selectedNode.value;
@@ -100,15 +109,41 @@ class _ConnectViewState extends State<ConnectView> {
       return;
     }
     final auth = _auth;
-    if (auth != null && !auth.canConnectVpn(node)) {
-      final ent = auth.entitlement.value;
-      _c.error.value = node?.isPrivateAccess == true && ent.orgMember == false
-          ? 'Accept your workspace invite to connect to private org nodes'
-          : ent.trialConsumed
-          ? 'Trial ended — renew on erebrus.io with the same wallet'
-          : 'Start your free trial in Settings to connect';
-      widget.onGoSettings?.call();
-      return;
+    if (auth != null) {
+      var gate = auth.connectGate(node);
+      // A missing, failed or stale plan answer is re-fetched once here, so an
+      // expired session or a blip at launch does not leave the dial dead.
+      if (gate != ConnectGateResult.allowed &&
+          gate != ConnectGateResult.signedOut) {
+        if (_checkingPlan) return;
+        _checkingPlan = true;
+        _c.error.value = connectGateMessage(ConnectGateResult.loading);
+        try {
+          await auth.refreshEntitlement();
+        } finally {
+          _checkingPlan = false;
+        }
+        if (!mounted) return;
+        gate = auth.connectGate(_c.selectedNode.value);
+      } else if (gate == ConnectGateResult.allowed && auth.entitlementStale) {
+        // Allowed on a cached answer: refresh behind the connect. The gateway
+        // still enforces membership when it provisions.
+        unawaited(auth.refreshEntitlementIfStale());
+      }
+      if (gate != ConnectGateResult.allowed) {
+        _c.error.value = connectGateMessage(gate);
+        switch (gate) {
+          case ConnectGateResult.signedOut:
+            // The home tab swaps to the guest/sign-in view once the session is
+            // gone; Settings hosts the sign-in card meanwhile.
+            widget.onGoSettings?.call();
+          case ConnectGateResult.notEntitled:
+            widget.onGoSettings?.call();
+          default:
+            break;
+        }
+        return;
+      }
     }
     _c.error.value = null;
     _c.toggle();

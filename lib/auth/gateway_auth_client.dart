@@ -201,23 +201,6 @@ class GatewayAuthClient {
     return EntitlementState.fromJson(map);
   }
 
-  /// `POST /api/v2/subscriptions/trial` — one-time free trial (7 days on pro).
-  Future<EntitlementState> startTrial(String bearerToken) async {
-    final map = await _postJson(
-      GatewayHttp.apiUri(_base, path: '/api/v2/subscriptions/trial'),
-      const {},
-      bearerToken: bearerToken,
-    );
-    return EntitlementState.fromJson({
-      'entitled': true,
-      'status': map['status'],
-      'plan_id': map['plan_id'],
-      'source': map['source'] ?? 'trial',
-      'current_period_end': map['current_period_end'],
-      'trial_consumed': true,
-    });
-  }
-
   /// `GET /api/v2/account/profile`
   Future<UserProfile> fetchProfile(String bearerToken) async {
     final map = await _getJson(

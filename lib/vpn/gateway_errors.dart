@@ -2,6 +2,14 @@ import 'gateway_client.dart';
 
 const _pricingUrl = 'erebrus.io/pricing';
 
+// 402 ENTITLEMENT_REQUIRED: no active workspace membership. Trials are retired.
+const _noWorkspace =
+    "VPN access needs a workspace — check erebrus.io. If you just joined one, sign out and back in";
+
+// 403 PRIVATE_NODE_ACCESS: the node belongs to an org the account is not in.
+const _privateNode =
+    "This private node belongs to a workspace you're not in — accept its invite to connect";
+
 /// Turns raw gateway errors into short, actionable copy for the connect UI.
 /// The gateway enforces every plan limit; this only explains its answer.
 String friendlyGatewayError(Object error, {String? nodeName}) {
@@ -18,13 +26,13 @@ String friendlyGatewayError(Object error, {String? nodeName}) {
 
   if (lower.contains('organization membership is required') ||
       lower.contains('no active subscription')) {
-    return 'Your account needs an active Erebrus workspace. Sign out and back in, or check Account → Organizations';
+    return _noWorkspace;
   }
   if (lower.contains('higher tier')) {
     return 'This server requires a higher XP tier — earn rank on erebrus.io or pick an open-pool node';
   }
   if (lower.contains('private node') || lower.contains('org membership')) {
-    return 'This is a private org node — you need membership to connect';
+    return _privateNode;
   }
   if (lower.contains('node unreachable') ||
       lower.contains('no reachable api')) {
@@ -62,13 +70,13 @@ String? _byCode(GatewayException e, String node) {
     case 'VPN_DEVICE_PAUSED':
       return 'This device is paused because your plan no longer covers it. Remove another device or upgrade at $_pricingUrl';
     case 'ENTITLEMENT_REQUIRED':
-      return 'Your account needs an active Erebrus workspace. Sign out and back in, or check Account → Organizations';
+      return _noWorkspace;
     case 'BILLING_ACCESS_REQUIRED':
       return "This managed node isn't covered by the workspace's billing. Ask the workspace owner to restore billing";
     case 'TIER_REQUIRED':
       return 'This server requires a higher XP tier — earn rank on erebrus.io or pick an open-pool node';
     case 'PRIVATE_NODE_ACCESS':
-      return 'This is a private org node — you need membership to connect';
+      return _privateNode;
     case 'NODE_DRAINING':
       return '$node is draining — choose another server';
     case 'NODE_CAPACITY':
