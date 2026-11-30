@@ -110,6 +110,8 @@ flutter:
     - assets/icons/erebrus-tray-64.png
     - assets/icons/erebrus-tray-template-64.png
     - assets/icons/erebrus-tray-inactive-64.png
+    - assets/icons/erebrus-tray.ico
+    - assets/icons/erebrus-tray-inactive.ico
     - .env
 
   fonts:

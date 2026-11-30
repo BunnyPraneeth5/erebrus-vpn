@@ -6,12 +6,28 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../auth/wallet_auth_controller.dart';
+import '../theme/app_theme.dart';
 import '../theme/premium_widgets.dart';
 import '../vpn/singbox_engine.dart';
 import '../vpn/vpn_controller.dart';
 import '../vpn/vpn_models.dart';
+import 'desktop_prefs_storage.dart';
 import 'desktop_system_proxy.dart';
 import 'platform_capabilities.dart';
+
+/// Tray glyph for the current state. Windows needs `.ico` files; macOS uses a
+/// template image when live; Linux takes the PNGs.
+String trayIconAsset({required bool connected, required bool windows}) {
+  if (windows) {
+    return connected
+        ? BrandAssets.trayIconWindows
+        : BrandAssets.trayIconInactiveWindows;
+  }
+  return connected ? BrandAssets.trayIcon : BrandAssets.trayIconInactive;
+}
+
+/// Pref key: the "still running in the tray" notice was already shown.
+const kTrayNoticeShownKey = 'desktop_tray_notice_shown';
 
 /// Menu bar / system tray wrapper for macOS, Windows, and Linux.
 class DesktopShell extends StatefulWidget {
@@ -25,6 +41,10 @@ class DesktopShell extends StatefulWidget {
 
 class _DesktopShellState extends State<DesktopShell> with TrayListener, WindowListener {
   bool? _trayShowsConnected;
+  bool _closing = false;
+  bool _quitting = false;
+  Future<void>? _traySync;
+  bool _traySyncAgain = false;
 
   @override
   void initState() {
@@ -76,26 +96,80 @@ class _DesktopShellState extends State<DesktopShell> with TrayListener, WindowLi
         _toggleConnection();
       case 'open':
         _showWindow();
-      case 'minimize':
+      case 'hide':
         _hideToTray();
       case 'quit':
         _quit();
     }
   }
 
+  /// Closing the window keeps the tunnel up in the tray. Minimize is left as a
+  /// normal minimize: hiding on minimize removed the window from the Windows
+  /// taskbar and, with no tray icon, the app looked like it had quit.
   @override
   void onWindowClose() async {
-    await _hideToTray();
+    if (_closing || _quitting) return;
+    _closing = true;
+    try {
+      final quit = await _maybeShowTrayNotice();
+      if (quit) {
+        await _quit();
+      } else {
+        await _hideToTray();
+      }
+    } finally {
+      _closing = false;
+    }
   }
 
-  @override
-  void onWindowMinimize() async {
-    await _hideToTray();
+  /// Shows a one-time explanation the first time the window is closed. Returns
+  /// true when the user chose to quit instead.
+  Future<bool> _maybeShowTrayNotice() async {
+    try {
+      if (await DesktopPrefsStorage.read(kTrayNoticeShownKey) == '1') {
+        return false;
+      }
+      await DesktopPrefsStorage.write(kTrayNoticeShownKey, '1');
+    } catch (e) {
+      debugPrint('[DesktopShell] tray notice pref unavailable: $e');
+      return false;
+    }
+    if (!mounted) return false;
+    final where = Platform.isMacOS ? 'menu bar' : 'system tray';
+    final quit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(
+          'Erebrus is still running in the $where',
+          style: grotesk(size: 17, weight: FontWeight.w600),
+        ),
+        content: Text(
+          'Closing the window keeps your VPN running. Open Erebrus again from '
+          'the $where icon, or choose Quit Erebrus there to disconnect and exit.',
+          style: grotesk(size: 13.5, color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Quit now'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep running'),
+          ),
+        ],
+      ),
+    );
+    return quit == true;
   }
 
   Future<void> _showWindow() async {
     if (Platform.isMacOS) {
       await windowManager.setSkipTaskbar(false);
+    }
+    if (await windowManager.isMinimized()) {
+      await windowManager.restore();
     }
     await windowManager.show();
     await windowManager.focus();
@@ -129,17 +203,60 @@ class _DesktopShellState extends State<DesktopShell> with TrayListener, WindowLi
     await _syncTrayMenu();
   }
 
+  /// Quit from the tray: tear the tunnel down and clear the system proxy
+  /// before the process goes, whatever state the connection is in. Each step
+  /// is guarded so one failure cannot leave the process running headless.
   Future<void> _quit() async {
-    if (Get.isRegistered<VpnController>()) {
-      final vpn = Get.find<VpnController>();
-      if (vpn.isConnected) await vpn.disconnect();
+    if (_quitting) return;
+    _quitting = true;
+    try {
+      if (Get.isRegistered<VpnController>()) {
+        final vpn = Get.find<VpnController>();
+        if (vpn.stage.value == VpnStage.connecting) {
+          await vpn.cancelConnect();
+        }
+        if (vpn.isConnected || vpn.stage.value == VpnStage.disconnecting) {
+          await vpn.disconnect();
+        }
+      }
+    } catch (e) {
+      debugPrint('[DesktopShell] disconnect on quit failed: $e');
     }
-    await DesktopSystemProxy.disable();
-    await trayManager.destroy();
+    try {
+      await DesktopSystemProxy.disable();
+    } catch (e) {
+      debugPrint('[DesktopShell] proxy reset on quit failed: $e');
+    }
+    try {
+      await trayManager.destroy();
+    } catch (_) {}
+    await windowManager.setPreventClose(false);
     await windowManager.destroy();
   }
 
-  Future<void> _syncTrayMenu() async {
+  /// Coalesces tray updates: the Obx below schedules one per rebuild, and
+  /// overlapping setIcon/setContextMenu calls race on Windows.
+  Future<void> _syncTrayMenu() {
+    if (_traySync != null) {
+      _traySyncAgain = true;
+      return _traySync!;
+    }
+    return _traySync = () async {
+      try {
+        do {
+          _traySyncAgain = false;
+          await _applyTrayMenu();
+        } while (_traySyncAgain && !_quitting);
+      } catch (e) {
+        debugPrint('[DesktopShell] tray update failed: $e');
+      } finally {
+        _traySync = null;
+      }
+    }();
+  }
+
+  Future<void> _applyTrayMenu() async {
+    if (_quitting) return;
     if (!Get.isRegistered<VpnController>()) return;
     final vpn = Get.find<VpnController>();
     final stage = vpn.stage.value;
@@ -165,7 +282,7 @@ class _DesktopShellState extends State<DesktopShell> with TrayListener, WindowLi
         MenuItem.separator(),
         MenuItem(key: 'connect', label: actionLabel),
         MenuItem(key: 'open', label: 'Open dashboard'),
-        MenuItem(key: 'minimize', label: 'Minimize to tray'),
+        MenuItem(key: 'hide', label: 'Hide to tray'),
         MenuItem.separator(),
         MenuItem(key: 'quit', label: 'Quit Erebrus'),
       ],
@@ -194,7 +311,10 @@ class _DesktopShellState extends State<DesktopShell> with TrayListener, WindowLi
           iconSize: 18,
         );
       } else {
-        await trayManager.setIcon(BrandAssets.trayIcon, isTemplate: false);
+        await trayManager.setIcon(
+          trayIconAsset(connected: connected, windows: Platform.isWindows),
+          isTemplate: false,
+        );
       }
     }
     _trayShowsConnected = connected;

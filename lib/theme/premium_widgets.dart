@@ -112,6 +112,12 @@ abstract final class BrandAssets {
   static const trayIcon = 'assets/icons/erebrus-tray-64.png';
   static const trayIconTemplate = 'assets/icons/erebrus-tray-template-64.png';
   static const trayIconInactive = 'assets/icons/erebrus-tray-inactive-64.png';
+
+  /// Windows' tray (Shell_NotifyIcon via tray_manager) loads only `.ico`; a PNG
+  /// path leaves the notification area empty. Orange/grey read on both the
+  /// light and the dark taskbar, unlike the white glyph.
+  static const trayIconWindows = 'assets/icons/erebrus-tray.ico';
+  static const trayIconInactiveWindows = 'assets/icons/erebrus-tray-inactive.ico';
 }
 
 /// The real Erebrus app icon / glyph from bundled assets.
